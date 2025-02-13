@@ -44,10 +44,12 @@ func Encode(out io.Writer, in io.Reader, lineLength int, filename string) error 
 	// Use buffering for efficiency.
 	rd := bufio.NewReader(in)
 
-	// A CRC32 is computed on the input, but there's no way to reset a reader
-	// back to the beginning, so it's copied here as it's processed. This is
-	// not the most efficient use of memory.
-	var inBuf bytes.Buffer
+	// CRC32 checksum computed on the input stream.
+	var checksum uint32 = 0
+	var checksumBuffer bytes.Buffer
+
+	// Final length of the input stream.
+	var inputLength uint32 = 0
 
 	// The first line of yEnc output includes the length of the input, which
 	// can't be determined from an `io.Reader` in Go. Therefore, the output
@@ -59,7 +61,7 @@ func Encode(out io.Writer, in io.Reader, lineLength int, filename string) error 
 
 	// Outer loop ends when the Reader has no more bytes (read/EOF error)
 	for err == nil {
-		// Inner loop is for the length of the emitted line.
+		// Inner loop uses the length of the emitted line.
 		for l := 0; l < lineLength; l++ {
 			// Get a byte
 			b, err = rd.ReadByte()
@@ -67,7 +69,8 @@ func Encode(out io.Writer, in io.Reader, lineLength int, filename string) error 
 				break
 			}
 
-			inBuf.WriteByte(b)
+			checksumBuffer.WriteByte(b)
+			inputLength++
 
 			b += Answer
 
@@ -80,6 +83,9 @@ func Encode(out io.Writer, in io.Reader, lineLength int, filename string) error 
 			outBuf.WriteByte(b)
 		}
 
+		checksum = crc32.Update(checksum, crc32.IEEETable, checksumBuffer.Bytes())
+		checksumBuffer.Reset()
+
 		outBuf.WriteByte('\r')
 		outBuf.WriteByte('\n')
 	}
@@ -90,7 +96,7 @@ func Encode(out io.Writer, in io.Reader, lineLength int, filename string) error 
 	}
 
 	// Write the encoded data.
-	_, err = fmt.Fprintf(out, "%s line=%d size=%d name=%s \r\n", Ybegin, lineLength, inBuf.Len(), filename)
+	_, err = fmt.Fprintf(out, "%s line=%d size=%d name=%s \r\n", Ybegin, lineLength, inputLength, filename)
 	if err != nil {
 		return err
 	}
@@ -100,7 +106,7 @@ func Encode(out io.Writer, in io.Reader, lineLength int, filename string) error 
 		return err
 	}
 
-	_, err = fmt.Fprintf(out, "%s size=%d crc32=%08x \r\n", Yend, inBuf.Len(), crc32.ChecksumIEEE(inBuf.Bytes()))
+	_, err = fmt.Fprintf(out, "%s size=%d crc32=%08x \r\n", Yend, inputLength, checksum)
 	if err != nil {
 		return err
 	}
@@ -108,7 +114,7 @@ func Encode(out io.Writer, in io.Reader, lineLength int, filename string) error 
 	return err
 }
 
-// Decode converts ASCII text to binary data using the yEnd algorithm.
+// Decode converts ASCII text to binary data using the yEnc algorithm.
 func Decode(out io.Writer, in io.Reader) (err error) {
 	err = nil
 

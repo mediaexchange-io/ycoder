@@ -19,11 +19,11 @@ package yenc
 import (
 	"bufio"
 	"bytes"
+	"github.com/mediaexchange-io/assert"
 	"io/ioutil"
 	"os"
 	"strings"
 	"testing"
-	"github.com/mediaexchange-io/assert"
 )
 
 func TestEncode(t *testing.T) {
@@ -114,23 +114,23 @@ func TestReadLine_With_LF(t *testing.T) {
 
 // TestIsCritical tests all 256 ASCII codes.
 func TestIsCritical(t *testing.T) {
-	var tests = []bool {
-		true, false,false,false,false,false,false,false,false,true, true, false,false,true, false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,true, false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,true, false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
-		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+	var tests = []bool{
+		true, false, false, false, false, false, false, false, false, true, true, false, false, true, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, true, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+		false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
 	}
 
 	for i, test := range tests {
