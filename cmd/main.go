@@ -19,7 +19,7 @@ package main
 import (
 	"flag"
 	"fmt"
-	"github.com/MediaExchange/go-yenc"
+	"github.com/mediaexchange-io/go-yenc"
 	"os"
 	"path/filepath"
 	"strings"

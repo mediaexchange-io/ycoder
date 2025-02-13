@@ -1,6 +1,6 @@
 # go-yenc
 
-[![GoDoc](https://godoc.org/github.com/mediaexchange/nazbaz/github?status.svg)](https://godoc.org/github.com/mediaexchange/go-nntp)
+[![GoDoc](https://godoc.org/github.com/mediaexchange-io/go-yenc/github?status.svg)](https://godoc.org/github.com/mediaexchange-io/go-yenc)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 [![Go version](https://img.shields.io/badge/go-~%3E1.15-green.svg)](https://golang.org/doc/devel/release.html#go1.15)
 
@@ -49,7 +49,7 @@ encoded data and a basic `io.Writer` which receives the decoded infomration.
 
 ## Maintainers
 
-* [Media Exchange](http://github.com/MediaExchange)
+* [MediaExchange.io](http://github.com/mediaexchange-io)
 
 ## License
 

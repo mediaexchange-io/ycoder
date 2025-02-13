@@ -71,7 +71,7 @@ func Encode(out io.Writer, in io.Reader, lineLength int, filename string) error 
 
 			b += Answer
 
-			if IsCritical(b) {
+			if isCritical(b) {
 				l++
 				outBuf.WriteByte(Escape)
 				b += Crit
@@ -128,7 +128,7 @@ func Decode(out io.Writer, in io.Reader) (err error) {
 			break
 		}
 
-		line := buf.String()
+		line := string(buf)
 
 		// Ignore lines that appear before the ybegin marker line
 		if header == nil && !strings.HasPrefix(line, "=ybegin") {
@@ -146,14 +146,14 @@ func Decode(out io.Writer, in io.Reader) (err error) {
 				err = errors.New("ybegin marker line found multiple times")
 				break
 			}
-			header = ParseMarkerLine(line, Ybegin)
+			header = ParseMarkerLine(line)
 			continue
 		}
 
 		// Process the multi-part header
 		if strings.HasPrefix(line, Ypart) {
 			// Need to handle this...
-			//part = ParseMarkerLine(line, Ypart)
+			//part = ParseMarkerLine(line)
 			continue
 		}
 
@@ -167,12 +167,12 @@ func Decode(out io.Writer, in io.Reader) (err error) {
 				err = errors.New("yend marker line cannot appear before ybegin marker line")
 				break
 			}
-			footer = ParseMarkerLine(line, Yend)
+			footer = ParseMarkerLine(line)
 			continue
 		}
 
 		// Process encoded lines
-		for _, b := range buf.Bytes() {
+		for _, b := range buf {
 			if b == Escape {
 				isEscape = true
 				continue
@@ -192,7 +192,7 @@ func Decode(out io.Writer, in io.Reader) (err error) {
 		}
 	}
 
-	wr.Flush()
+	_ = wr.Flush()
 
 	// Validation time
 	if header["size"] != footer["size"] {
@@ -207,31 +207,90 @@ func Decode(out io.Writer, in io.Reader) (err error) {
 	return
 }
 
+// DecodeData decodes the main body of the encoded message.
+func ParseData(out *bufio.Writer, in *bufio.Reader) (size uint32, err error) {
+	size = 0
+	err = nil
+	isEscape := false
+
+	for err == nil {
+		// If the next line starts with `=y` then it's a marker line and decoding is finished.
+		isMarker, err := IsMarkerLine(in)
+		if err != nil || isMarker {
+			break
+		}
+
+		// Read the next line
+		buf, err := ReadLine(in)
+		if err != nil {
+			break
+		}
+
+		// Decode the line
+		for _, b := range buf {
+			if b == Escape {
+				isEscape = true
+				continue
+			}
+
+			if isEscape {
+				isEscape = false
+				b -= Crit
+			}
+			b -= Answer
+
+			if err = out.WriteByte(b); err != nil {
+				break
+			}
+
+			size++
+		}
+	}
+
+	return
+}
+
+// IsMarkerLine returns `true` if the line starts with the characters `=y`.
+// This simply peeks at the input stream without removing anything so that
+// the line may be parsed normally.
+func IsMarkerLine(in *bufio.Reader) (isMarker bool, err error) {
+	var peek []byte
+	peek, err = in.Peek(2)
+	if err == nil {
+		isMarker = peek[0] == 0x0D && peek[1] == 0x0A
+	}
+	return
+}
+
+// ParseMarkerLine parses a line that uses the format, `prefix key=value key=value...`
+func ParseMarkerLine(line string) map[string]string {
+	marker := make(map[string]string)
+	entries := strings.Split(line, " ")
+	for _, e := range entries {
+		if strings.Contains(e, "=") {
+			parts := strings.Split(e, "=")
+			marker[parts[0]] = parts[1]
+		}
+	}
+	return marker
+}
+
 // ReadLine reads a line delimited with either "\n" or "\r\n"
-func ReadLine(in *bufio.Reader) (buf bytes.Buffer, err error) {
-	var isPrefix bool = true
+func ReadLine(in *bufio.Reader) (b []byte, err error) {
+	var buf bytes.Buffer
+	var isPrefix = true
+
 	for isPrefix && err == nil {
 		var line []byte
 		line, isPrefix, err = in.ReadLine()
 		buf.Write(line)
 	}
 
+	b = buf.Bytes()
 	return
 }
 
-// ParseMarkerLine parses a line that uses the format, `prefix key=value key=value...`
-func ParseMarkerLine(line string, prefix string) map[string]string {
-	marker := make(map[string]string)
-	line = strings.TrimSpace(strings.TrimPrefix(line, prefix))
-	entries := strings.Split(line, " ")
-	for _, e := range entries {
-		parts := strings.Split(e, "=")
-		marker[parts[0]] = parts[1]
-	}
-	return marker
-}
-
-// IsCritical returns `true` if the byte is one of the "critical" values.
-func IsCritical(b byte) bool {
+// isCritical returns `true` if the byte is one of the "critical" values.
+func isCritical(b byte) bool {
 	return b == 0x00 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x02E || b == Escape
 }

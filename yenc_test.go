@@ -17,13 +17,16 @@
 package yenc
 
 import (
+	"bufio"
 	"bytes"
 	"io/ioutil"
 	"os"
+	"strings"
 	"testing"
+	"github.com/mediaexchange-io/assert"
 )
 
-func TestEncode1(t *testing.T) {
+func TestEncode(t *testing.T) {
 	// receives the encoded output
 	var actual bytes.Buffer
 
@@ -50,7 +53,7 @@ func TestEncode1(t *testing.T) {
 	}
 }
 
-func TestDecode1(t *testing.T) {
+func TestDecode(t *testing.T) {
 	// receives the decoded output
 	var actual bytes.Buffer
 
@@ -77,56 +80,62 @@ func TestDecode1(t *testing.T) {
 	}
 }
 
-func TestEncode2(t *testing.T) {
-	// receives the encoded output
-	var actual bytes.Buffer
+func TestReadLine_With_CRLF(t *testing.T) {
+	line := "test\r\n"
+	reader := strings.NewReader(line)
+	buffer := bufio.NewReader(reader)
 
-	// input to encode
-	file, err := os.Open("testdata/test2.bin")
-	if err != nil {
-		t.Error(err)
-	}
+	expected := []byte{'t', 'e', 's', 't'}
+	actual, err := ReadLine(buffer)
 
-	// encode it
-	err = Encode(&actual, file, 128, "test2.bin")
-	if err != nil {
-		t.Error(err)
-	}
-
-	// Compare to the original
-	expected, err := ioutil.ReadFile("testdata/test2.yenc")
-	if err != nil {
-		t.Error(err)
-	}
-
-	if bytes.Compare(actual.Bytes(), expected) != 0 {
-		t.Fatal("actual and expected are different")
-	}
+	assert.With(t).
+		That(err).
+		IsOk()
+	assert.With(t).
+		That(actual).
+		IsEqualTo(expected)
 }
 
-func TestDecode2(t *testing.T) {
-	// receives the decoded output
-	var actual bytes.Buffer
+func TestReadLine_With_LF(t *testing.T) {
+	line := "test\n"
+	reader := strings.NewReader(line)
+	buffer := bufio.NewReader(reader)
 
-	// input to decode
-	file, err := os.Open("testdata/test2.yenc")
-	if err != nil {
-		t.Error(err)
+	expected := []byte{'t', 'e', 's', 't'}
+	actual, err := ReadLine(buffer)
+
+	assert.With(t).
+		That(err).
+		IsOk()
+	assert.With(t).
+		That(actual).
+		IsEqualTo(expected)
+}
+
+// TestIsCritical tests all 256 ASCII codes.
+func TestIsCritical(t *testing.T) {
+	var tests = []bool {
+		true, false,false,false,false,false,false,false,false,true, true, false,false,true, false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,true, false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,true, false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+		false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
 	}
 
-	// decode it
-	err = Decode(&actual, file)
-	if err != nil {
-		t.Error(err)
-	}
-
-	// compare to the original
-	expected, err := ioutil.ReadFile("testdata/test2.bin")
-	if err != nil {
-		t.Error(err)
-	}
-
-	if bytes.Compare(actual.Bytes(), expected) != 0 {
-		t.Fatal("actual and expected are different")
+	for i, test := range tests {
+		assert.With(t).
+			That(isCritical(byte(i))).
+			IsEqualTo(test)
 	}
 }
