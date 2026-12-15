@@ -18,6 +18,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Golden test fixtures are stored in Git LFS. Fetch only what the tests
+      # use; testdata/random_lg (~1.2 GB) is not needed and would burn LFS
+      # bandwidth on every run.
+      - name: Fetch LFS test fixtures
+        run: git lfs pull --include="testdata/random_sm/*,testdata/random_md/*"
+
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
