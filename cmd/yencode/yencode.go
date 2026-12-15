@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"os"
 	"strconv"
 
 	"github.com/mediaexchange-io/ycoder"
@@ -63,8 +64,16 @@ func main() {
 		fmt.Fprintln(out, "")
 	}
 	flag.Parse()
+
+	if flag.NArg() == 0 {
+		fmt.Fprintln(os.Stderr, "yencode: no input files")
+		flag.Usage()
+		os.Exit(2)
+	}
+
 	err := ycoder.EncodeFiles(config, flag.Args())
 	if err != nil {
-		fmt.Errorf("error encoding files: %v", err)
+		fmt.Fprintf(os.Stderr, "yencode: error encoding files:\n%v\n", err)
+		os.Exit(1)
 	}
 }

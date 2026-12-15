@@ -1,3 +1,11 @@
-.idea/
+# Build artifacts
+/nntp
+
+# Coverage artifacts
+coverage.html
+coverage.out
+
+# IDE artifacts
 .DS_Store
-yenc
+.idea
+.vscode

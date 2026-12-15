@@ -13,6 +13,14 @@ import (
 	"strconv"
 )
 
+var (
+	// ErrInvalidLineLength is returned when the line length is zero.
+	ErrInvalidLineLength = errors.New("line length must be greater than zero")
+	// ErrInvalidMultipartSize is returned when multipart encoding is enabled
+	// and the part size is zero.
+	ErrInvalidMultipartSize = errors.New("multipart size must be greater than zero")
+)
+
 type EncodeConfig struct {
 	// Extension used for the encoded file(s).
 	Extension string
@@ -62,6 +70,13 @@ func EncodeFiles(conf EncodeConfig, files []string) error {
 func EncodeFile(conf EncodeConfig, file string) error {
 	var err error
 
+	if conf.LineLength == 0 {
+		return ErrInvalidLineLength
+	}
+	if conf.Multipart && conf.MultipartSize == 0 {
+		return ErrInvalidMultipartSize
+	}
+
 	// Total size of the file.
 	var info os.FileInfo
 	info, err = os.Stat(file)
@@ -85,7 +100,10 @@ func EncodeFile(conf EncodeConfig, file string) error {
 	if conf.Multipart {
 		var errs []error
 		wholeCrc := crc32.NewIEEE()
-		numParts := (length / conf.MultipartSize) + 1
+		// Round up so a final, partially filled part is counted, but a file
+		// that is an exact multiple of the part size gets no empty extra part.
+		// An empty file is still emitted as a single (empty) part.
+		numParts := max(1, (length+conf.MultipartSize-1)/conf.MultipartSize)
 		numPartFormatter := "%0" + strconv.Itoa(int(countDigits(numParts))) + "d"
 
 		for part := range numParts {
@@ -107,14 +125,16 @@ func EncodeFile(conf EncodeConfig, file string) error {
 			}
 
 			// Write the part header
-			begin := part*conf.MultipartSize + 1
-			end := (part + 1) * conf.MultipartSize
-			if end > length {
-				end = length
-			}
-			partLen := end - begin + 1
+			// `begin` and `end` are 1-based and inclusive, per the spec.
+			start := part * conf.MultipartSize
+			end := min(start+conf.MultipartSize, length)
+			begin := start + 1
+			partLen := end - start
 
 			_, err = fmt.Fprintf(outFile, "%s begin=%d end=%d\r\n", Ypart, begin, end)
+			if err != nil {
+				return err
+			}
 
 			// Encode the file contents
 			srcFile := io.TeeReader(io.LimitReader(inFile, int64(partLen)), wholeCrc)
@@ -125,7 +145,7 @@ func EncodeFile(conf EncodeConfig, file string) error {
 			}
 
 			// Write the footer
-			_, err = fmt.Fprintf(outFile, "%s part=%d total=%d size=%d pcrc32=%08X", Yend, part+1, numParts, end-begin+1, checksum)
+			_, err = fmt.Fprintf(outFile, "%s part=%d total=%d size=%d pcrc32=%08X", Yend, part+1, numParts, partLen, checksum)
 			if err != nil {
 				return err
 			}
@@ -184,6 +204,10 @@ func EncodeFile(conf EncodeConfig, file string) error {
 
 // EncodePart encodes part of the input file.
 func EncodePart(out io.Writer, in io.Reader, lineLength uint, maxSize uint) (uint32, error) {
+	if lineLength == 0 {
+		return 0, ErrInvalidLineLength
+	}
+
 	// Use buffering for efficiency.
 	rd := bufio.NewReader(in)
 	wr := bufio.NewWriter(out)
@@ -198,6 +222,8 @@ func EncodePart(out io.Writer, in io.Reader, lineLength uint, maxSize uint) (uin
 
 	// Outer loop ends when the Reader has no more bytes (read/EOF error)
 	for err == nil && curSize < maxSize {
+		lineStart := curSize
+
 		// Inner loop uses the length of the emitted line.
 		for l := uint(0); l < lineLength && curSize < maxSize; l++ {
 			// Get a byte
@@ -226,13 +252,24 @@ func EncodePart(out io.Writer, in io.Reader, lineLength uint, maxSize uint) (uin
 			wr.WriteByte(encodedByte)
 		}
 
+		// If no bytes were read, the input ended on a line boundary: don't
+		// emit an empty line.
+		if curSize == lineStart {
+			break
+		}
+
 		// At the end of each line, update the CRC32 checksum calculation and
 		// write the line terminator.
 		checksum = crc32.Update(checksum, crc32.IEEETable, checksumBuffer.Bytes())
 		checksumBuffer.Reset()
 
+		// bufio.Writer errors are sticky: once a write fails, every later
+		// write returns the same error. Checking the final write of each
+		// line therefore catches a failure anywhere on that line.
 		wr.WriteByte('\r')
-		wr.WriteByte('\n')
+		if werr := wr.WriteByte('\n'); werr != nil {
+			return 0, werr
+		}
 	}
 
 	// Only inform the caller of errors other than reaching the end of the `io.Reader`
@@ -240,8 +277,9 @@ func EncodePart(out io.Writer, in io.Reader, lineLength uint, maxSize uint) (uin
 		return 0, err
 	}
 
-	// Terminate the last line and return.
-	wr.Flush()
+	if err = wr.Flush(); err != nil {
+		return 0, err
+	}
 	return checksum, nil
 }
 

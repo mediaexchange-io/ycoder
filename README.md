@@ -1,8 +1,9 @@
-# go-yenc
+[![Tests](https://github.com/mediaexchange-io/ycoder/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/mediaexchange-io/ycoder/actions/workflows/test.yml)
+[![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/mediaexchange-io/ycoder/badges/coverage.json)](https://github.com/mediaexchange-io/ycoder/actions/workflows/test.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/mediaexchange-io/ycoder.svg)](https://pkg.go.dev/github.com/mediaexchange-io/ycoder)
 
-[![GoDoc](https://godoc.org/github.com/mediaexchange-io/go-yenc/github?status.svg)](https://godoc.org/github.com/mediaexchange-io/go-yenc)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
-[![Go version](https://img.shields.io/badge/go-~%3E1.15-green.svg)](https://golang.org/doc/devel/release.html#go1.15)
+
+# go-yenc
 
 `go-yenc` is a yenc encoder and decoder library for Go.
 
