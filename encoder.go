@@ -112,7 +112,7 @@ func EncodeFile(conf EncodeConfig, file string) error {
 			outName := fmt.Sprintf("%s-%s.%s", filename, partNum, conf.Extension)
 			outPath := filepath.Join(conf.OutputDir, outName)
 			var outFile *os.File
-			outFile, err = os.Create(outPath)
+			outFile, err = createOutput(outPath, conf.Force)
 			if err != nil {
 				return err
 			}
@@ -173,7 +173,7 @@ func EncodeFile(conf EncodeConfig, file string) error {
 		outName := fmt.Sprintf("%s.%s", filename, conf.Extension)
 		outPath := filepath.Join(conf.OutputDir, outName)
 		var outFile *os.File
-		outFile, err = os.Create(outPath)
+		outFile, err = createOutput(outPath, conf.Force)
 		if err != nil {
 			return err
 		}
@@ -281,6 +281,16 @@ func EncodePart(out io.Writer, in io.Reader, lineLength uint, maxSize uint) (uin
 		return 0, err
 	}
 	return checksum, nil
+}
+
+// createOutput creates the output file. Unless force is true, it refuses to
+// replace an existing file and returns an error wrapping os.ErrExist.
+func createOutput(path string, force bool) (*os.File, error) {
+	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	if !force {
+		flags |= os.O_EXCL
+	}
+	return os.OpenFile(path, flags, 0o666)
 }
 
 // countDigits returns the number of digits in a number, e.g. 23456 would return 5

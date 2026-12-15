@@ -1146,3 +1146,29 @@ func TestEncodeFiles_AggregatesErrorsAndContinues(t *testing.T) {
 	_, statErr := os.Stat(filepath.Join(dir, "good.bin.ync"))
 	assert.With(t).That(statErr).IsOk()
 }
+
+func TestEncodeFile_ForceControlsOverwrite(t *testing.T) {
+	for _, multipart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("multipart=%v", multipart), func(t *testing.T) {
+			dir := t.TempDir()
+			src := filepath.Join(dir, "src.bin")
+			if err := os.WriteFile(src, []byte("hello"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			conf := DefaultEncodeConfig()
+			conf.OutputDir = dir
+			conf.Multipart = multipart
+
+			if err := EncodeFile(conf, src); err != nil {
+				t.Fatalf("first encode: %v", err)
+			}
+			if err := EncodeFile(conf, src); !errors.Is(err, fs.ErrExist) {
+				t.Fatalf("second encode without Force: got %v, want fs.ErrExist", err)
+			}
+			conf.Force = true
+			if err := EncodeFile(conf, src); err != nil {
+				t.Fatalf("encode with Force: %v", err)
+			}
+		})
+	}
+}

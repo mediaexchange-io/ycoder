@@ -3,40 +3,92 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/mediaexchange-io/ycoder.svg)](https://pkg.go.dev/github.com/mediaexchange-io/ycoder)
 
 
-# go-yenc
+# ycoder
 
-`go-yenc` is a yenc encoder and decoder library for Go.
+`ycoder` is a yenc encoder and decoder library for Go.
 
 ## Specification
 
 yEnc has gone through a few versions. The latest, copied from [yenc.org](http://www.yenc.org/yenc-draft.1.3.txt),
-is included included in this repository as [SPEC.txt](SPEC.txt)
+is included in this repository as [SPEC.txt](SPEC.txt)
 
 ## Usage
 
 **Encoding**
 
-```go
-yenc.Encode(out io.Writer, in io.Reader, lineLength int, filename string) error
+Install the package with:
+
+```sh
+go get github.com/mediaexchange-io/ycoder
 ```
 
-`Encode` uses a basic `io.Reader` to access the binary data to be encoded and
-an `io.Writer` that receives the encoded inforation.
+Files are encoded with an `EncodeConfig`. Start from the defaults and change
+what you need:
 
-The `lineLength` parameter determines the length of each encoded line. Per
-[version 1.3 of the specification](http://www.yenc.org/yEnc-draft-1.txt), the
-line length may be one character longer than this as an escape code cannot
-appear in isolation.
+```go
+conf := ycoder.DefaultEncodeConfig()
+conf.OutputDir = "out"
 
-`fileName` contains the name of the original file being encoded. As the
-function utilizes low-level readers and writers, the name must be provided
-separately. The file name is encoded into the `=ybegin` header and is emitted
-by the `Decode` function
+// Encode one file...
+err := ycoder.EncodeFile(conf, "photo.jpg")
+
+// ...or several. Every file is attempted, and any errors are returned
+// together (via errors.Join).
+err = ycoder.EncodeFiles(conf, []string{"a.bin", "b.bin"})
+```
+
+| Field           | Default      | Meaning                                                   |
+|-----------------|--------------|-----------------------------------------------------------|
+| `Extension`     | `"ync"`      | Extension appended to each output file name.              |
+| `Force`         | `false`      | Overwrite existing output files. When `false`, encoding fails with an error wrapping `fs.ErrExist` if an output file already exists. |
+| `LineLength`    | `128`        | Encoded characters per line. Must be greater than zero.   |
+| `Multipart`     | `false`      | Split the output into multiple parts.                     |
+| `MultipartSize` | `620 * 1024` | Bytes of source data per part. Must be greater than zero when `Multipart` is set. |
+| `OutputDir`     | `"."`        | Directory the encoded files are written to.               |
+
+A zero `LineLength`, or a zero `MultipartSize` with `Multipart` enabled,
+returns `ErrInvalidLineLength` or `ErrInvalidMultipartSize`.
+
+*Single-part output* is written to `<name>.<ext>` with a
+`=ybegin line=… size=… name=…` header and a `=yend size=… crc32=…` trailer.
+
+*Multipart output* is written to `<name>-<NN>.<ext>`, where the part number is
+zero-padded to the width of the part count (e.g. `-01` … `-12`). Each part has
+`=ybegin part=… total=…`, `=ypart begin=… end=…` (1-based, inclusive) and
+`=yend part=… total=… size=… pcrc32=…` lines; the final part's `=yend` also
+carries the whole-file `crc32`. A file that is an exact multiple of the part
+size gets no empty trailing part, and an empty file produces a single empty part.
+
+Lines may be one character longer than `LineLength`, because an escape
+character cannot end a line on its own (see "Encoding Technique" in the spec).
+NUL, LF, CR and `=` are always escaped; tab, space and `.` are escaped at the
+start of a line, and tab and space at the end. Lines end with CRLF.
+
+For lower-level use, `EncodePart` encodes raw data from any `io.Reader` without
+headers or trailers and returns the CRC32 of the bytes it consumed:
+
+```go
+crc, err := ycoder.EncodePart(out io.Writer, in io.Reader, lineLength uint, maxSize uint)
+```
+
+**Command line**
+
+`cmd/yencode` wraps the encoder with flags modelled on the original `yencode`:
+
+```sh
+go install github.com/mediaexchange-io/ycoder/cmd/yencode@latest
+yencode [-e EXT] [-f] [-l LEN] [-m[=SIZE]] [-o DIR] FILE...
+```
+
+`-m` on its own splits the output into 620 KiB parts. To choose another size,
+attach it with `=`, as in `-m=500000` or `--multipart=500000`. A size given
+after a space is read as a file name. Without `-f`, `yencode` stops with an
+error instead of overwriting an existing output file.
 
 **Decoding**
 
 ```go
-yenc.Decode(out io.Writer, in io.Reader) error
+ycoder.Decode(out io.Writer, in io.Reader) error
 ```
 
 The current implementation of `Decode` currently handles only single-part
