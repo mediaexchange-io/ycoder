@@ -1,4 +1,2 @@
-github.com/mediaexchange-io/assert v1.1.0 h1:7XtgAyhvYV4vLybIYjr69o/RXOk4Ecg/Iy8ckX5dPRE=
-github.com/mediaexchange-io/assert v1.1.0/go.mod h1:b79GZIXUYzNIHeV/T2AIgFTDjTC3CKr/c8S/geMRZmI=
-github.com/mediaexchange-io/assert v1.2.0 h1:yY969sJ12H5WAIGrNBKqHa/eEWO2ZNYnvtJ5L5ao2jQ=
-github.com/mediaexchange-io/assert v1.2.0/go.mod h1:b79GZIXUYzNIHeV/T2AIgFTDjTC3CKr/c8S/geMRZmI=
+github.com/aegisdesign-io/assert v1.1.0 h1:d0wcfEFYFsZUmLqHQ7u0YrPKYcC+Uq4u+M7RE1IvnMA=
+github.com/aegisdesign-io/assert v1.1.0/go.mod h1:9iP5/U7+224o+iHQcW970iUoGzOYJrNRyugc0sYgFQw=

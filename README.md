@@ -6,6 +6,11 @@
 
 `go-yenc` is a yenc encoder and decoder library for Go.
 
+## Specification
+
+yEnc has gone through a few versions. The latest, copied from [yenc.org](http://www.yenc.org/yenc-draft.1.3.txt),
+is included included in this repository as [SPEC.txt](SPEC.txt)
+
 ## Usage
 
 **Encoding**
