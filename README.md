@@ -111,7 +111,7 @@ encoded data and a basic `io.Writer` which receives the decoded infomration.
 
 ## License
 
-    Copyright 2020 MediaExchange.io
+    Copyright 2026 MediaExchange.io
      
     Licensed under the Apache License, Version 2.0 (the "License");
     you may not use this file except in compliance with the License.
