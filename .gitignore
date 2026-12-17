@@ -1,5 +1,6 @@
 # Build artifacts
-/nntp
+ydecode
+yencode
 
 # Coverage artifacts
 coverage.html

@@ -142,13 +142,11 @@ func parseEncoded(t *testing.T, encoded []byte) encodedFile {
 	return ef
 }
 
-// parseMarker parses the key=value pairs of a marker line. ParseMarkerLine
-// also records the marker itself (e.g. "=ybegin") under the empty key, which
-// is removed here so only the line's parameters remain.
+// parseMarker parses the key=value pairs of a marker line, dropping the
+// marker itself (e.g. "=ybegin") so only the line's parameters remain.
 func parseMarker(line string) map[string]string {
-	m := ParseMarkerLine(line)
-	delete(m, "")
-	return m
+	_, params, _ := strings.Cut(line, " ")
+	return ParseMarkerLine(params)
 }
 
 // tail returns at most the last 32 bytes of b, for error messages.
@@ -181,6 +179,18 @@ func assertSameBytes(t *testing.T, name string, actual, expected []byte) {
 }
 
 // encodeConfig returns the default configuration writing into dir.
+// decodeFile decodes the yEnc file at path with DecodeFile into a fresh
+// directory, so the output never collides with the encoder's source file, and
+// returns the contents of the decoded file called name.
+func decodeFile(t *testing.T, path, name string) []byte {
+	t.Helper()
+	conf := DefaultDecodeConfig()
+	conf.OutputDir = t.TempDir()
+	err := DecodeFile(conf, path)
+	assert.With(t).That(err).IsOk()
+	return readFile(t, filepath.Join(conf.OutputDir, name))
+}
+
 func encodeConfig(dir string) EncodeConfig {
 	conf := DefaultEncodeConfig()
 	conf.OutputDir = dir
@@ -691,10 +701,8 @@ func TestEncodeFile_SinglePartRoundTripsThroughDecode(t *testing.T) {
 			assert.With(t).That(err).IsOk()
 
 			encoded := readFile(t, filepath.Join(dir, "data.bin.ync"))
-			var decoded bytes.Buffer
-			err = Decode(&decoded, bytes.NewReader(encoded))
-			assert.With(t).That(err).IsOk()
-			assertSameBytes(t, "decoded", decoded.Bytes(), data)
+			decoded := decodeFile(t, filepath.Join(dir, "data.bin.ync"), "data.bin")
+			assertSameBytes(t, "decoded", decoded, data)
 
 			ef := parseEncoded(t, encoded)
 			assert.With(t).That(ef.Header["line"]).IsEqualTo(strconv.Itoa(int(lineLength)))
@@ -737,10 +745,8 @@ func TestEncodeFile_SinglePartExactMultipleOfLineLengthRoundTrips(t *testing.T) 
 		}
 	}
 
-	var decoded bytes.Buffer
-	err = Decode(&decoded, bytes.NewReader(encoded))
-	assert.With(t).That(err).IsOk()
-	assertSameBytes(t, "decoded", decoded.Bytes(), data)
+	decoded := decodeFile(t, filepath.Join(dir, "data.bin.ync"), "data.bin")
+	assertSameBytes(t, "decoded", decoded, data)
 }
 
 func TestEncodeFile_ZeroLineLength(t *testing.T) {

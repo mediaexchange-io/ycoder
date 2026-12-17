@@ -43,7 +43,7 @@ func DefaultEncodeConfig() EncodeConfig {
 		Force:         false,
 		LineLength:    128,
 		Multipart:     false,
-		MultipartSize: 620 * 1024,
+		MultipartSize: 620000, // This was 620*1024 but the output didn't match original yencode.
 		OutputDir:     ".",
 	}
 }
