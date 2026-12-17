@@ -3,28 +3,15 @@ package main
 import (
 	"flag"
 	"fmt"
-)
+	"os"
 
-type Config struct {
-	// Delete input files if decoded successfully
-	Delete bool
-	// Force overwrites existing file(s) if true.
-	Force bool
-	// Keep output files that contain errors
-	Keep bool
-	// OutputDir is the directory to emit decoded files to.
-	OutputDir string
-}
+	"github.com/mediaexchange-io/ycoder"
+)
 
 // main is the entrypoint into the encoder.
 func main() {
 	// Default configuration
-	config := Config{
-		Delete:    false,
-		Force:     false,
-		Keep:      false,
-		OutputDir: ".",
-	}
+	config := ycoder.DefaultDecodeConfig()
 	flag.BoolVar(&config.Delete, "D", false, "delete input files if decoded successfully")
 	flag.BoolVar(&config.Delete, "delete", false, "delete input files if decoded successfully")
 	flag.BoolVar(&config.Force, "f", false, "overwrite existing files, never prompt")
@@ -46,4 +33,16 @@ func main() {
 		fmt.Fprintln(out, "")
 	}
 	flag.Parse()
+
+	if flag.NArg() == 0 {
+		fmt.Fprintln(os.Stderr, "ydecode: no input files")
+		flag.Usage()
+		os.Exit(2)
+	}
+
+	err := ycoder.DecodeFiles(config, flag.Args())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ydecode: error decoding files:\n%v\n", err)
+		os.Exit(1)
+	}
 }

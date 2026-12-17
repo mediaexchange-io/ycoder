@@ -6,176 +6,197 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
 
-// Decode converts ASCII text to binary data using the yEnc algorithm.
-func Decode(out io.Writer, in io.Reader) (err error) {
-	err = nil
+type DecodeConfig struct {
+	// Delete input files if decoded successfully
+	Delete bool
+	// Force overwrites existing file(s) if true.
+	Force bool
+	// Keep output files that contain errors
+	Keep bool
+	// OutputDir is the directory to emit decoded files to.
+	OutputDir string
+}
 
-	// Buffer the input and output
-	rd := bufio.NewReader(in)
-	wr := bufio.NewWriter(out)
+// DefaultDecodeConfig returns a sane, default configuration for encoding files.
+func DefaultDecodeConfig() DecodeConfig {
+	return DecodeConfig{
+		Delete:    false,
+		Force:     false,
+		Keep:      true,
+		OutputDir: ".",
+	}
+}
 
-	var outLength uint32 = 0
-	var isEscape bool = false
-	var header map[string]string = nil
-	//var part   map[string]string = nil
-	var footer map[string]string = nil
-
-	for {
-		// Read the next encoded line.
-		buf, err := ReadLine(rd)
+func DecodeFiles(conf DecodeConfig, files []string) error {
+	var errs []error
+	// Iterate over the files.
+	for _, file := range files {
+		err := DecodeFile(conf, file)
 		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	} else {
+		return nil
+	}
+}
+
+func DecodeFile(conf DecodeConfig, file string) error {
+	// Open the input file.
+	inFile, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer inFile.Close()
+
+	var fields map[string]string
+	inScanner := bufio.NewScanner(inFile)
+
+	// Skip any headers until the "=ybegin" line is found.
+	for inScanner.Scan() {
+		bLine := inScanner.Bytes()
+		sLine := string(bLine)
+		after, found := strings.CutPrefix(sLine, Ybegin)
+		if !found {
+			continue
+		}
+		fields = ParseMarkerLine(after)
+		break
+	}
+
+	// If the begin marker contained `part` and `total` keys, then the next
+	// line should be a part marker with starting and final file position for
+	// the data being decoded.
+	partNum, hasPart := fields["part"]
+	_, hasTotal := fields["total"]
+	if hasPart && hasTotal {
+		if !inScanner.Scan() {
+			return errors.New(fmt.Sprintf("Part not found in file: %s", file))
+		}
+		bLine := inScanner.Bytes()
+		sLine := string(bLine)
+		after, found := strings.CutPrefix(sLine, Ypart)
+		if !found {
+			return errors.New(fmt.Sprintf("Part not found in file: %s", file))
+		}
+		partFields := ParseMarkerLine(after)
+		maps.Copy(fields, partFields)
+	}
+
+	// Create the output file
+	flags := os.O_WRONLY | os.O_CREATE
+	if (!conf.Force && !hasPart) || (!conf.Force && hasPart && partNum == "1") {
+		flags |= os.O_EXCL
+	}
+	outName, hasName := fields["name"]
+	if !hasName {
+		return errors.New(fmt.Sprintf("Name not found in file: %s", file))
+	}
+	outPath := filepath.Join(conf.OutputDir, outName)
+	var outFile *os.File
+	outFile, err = os.OpenFile(outPath, flags, 06666)
+	if err != nil {
+		return err
+	}
+	defer outFile.Close()
+
+	// Set the final size of the output file
+	sizeNum, hasSize := fields["size"]
+	if !hasSize {
+		return errors.New(fmt.Sprintf("Size not found in file: %s", file))
+	}
+	var size int64
+	size, err = strconv.ParseInt(sizeNum, 10, 64)
+	if err != nil {
+		return err
+	}
+	outFile.Truncate(size)
+
+	// If this is a multipart file, seek to the correct starting position
+	if hasPart {
+		beginNum, hasBegin := fields["begin"]
+		if !hasBegin {
+			return errors.New(fmt.Sprintf("Begin not found in file: %s", file))
+		}
+		var begin int64
+		begin, err = strconv.ParseInt(beginNum, 10, 64)
+		if err != nil {
+			return err
+		}
+		// `begin` is 1-based, per the spec.
+		_, err = outFile.Seek(begin-1, io.SeekStart)
+		if err != nil {
+			return err
+		}
+	}
+
+	outBuffer := bufio.NewWriter(outFile)
+
+	// Read each line. Stop when a line starting with `=yend` is found.
+	// Decode the line into `outFile`
+	for inScanner.Scan() {
+		bLine := inScanner.Bytes()
+		sLine := string(bLine)
+		if strings.HasPrefix(sLine, Yend) {
 			break
 		}
 
-		line := string(buf)
-
-		// Ignore lines that appear before the ybegin marker line
-		if header == nil && !strings.HasPrefix(line, "=ybegin") {
-			continue
-		}
-
-		// Ignore lines that appear after the yenc marker line
-		if footer != nil {
-			continue
-		}
-
-		// Process the header if it hasn't already been encountered.
-		if strings.HasPrefix(line, Ybegin) {
-			if header != nil {
-				err = errors.New("ybegin marker line found multiple times")
-				break
-			}
-			header = ParseMarkerLine(line)
-			continue
-		}
-
-		// Process the multi-part header
-		if strings.HasPrefix(line, Ypart) {
-			// Need to handle this...
-			//part = ParseMarkerLine(line)
-			continue
-		}
-
-		// Process the footer if it hasn't already been encountered.
-		if strings.HasPrefix(line, Yend) {
-			if footer != nil {
-				err = errors.New("yend marker line found multiple times")
-				break
-			}
-			if header == nil {
-				err = errors.New("yend marker line cannot appear before ybegin marker line")
-				break
-			}
-			footer = ParseMarkerLine(line)
-			continue
-		}
-
-		// Process encoded lines
-		for _, b := range buf {
+		var escape bool
+		for _, b := range bLine {
 			if b == Escape {
-				isEscape = true
+				escape = true
 				continue
 			}
-
-			if isEscape {
-				isEscape = false
-				b -= Crit
+			if escape {
+				b -= 106 // 64 + 42
+				escape = false
+			} else {
+				b -= 42
 			}
-			b -= Answer
-
-			if err = wr.WriteByte(b); err != nil {
-				// The outer loop will terminate due to the err != nil condition
-				break
+			err = outBuffer.WriteByte(b)
+			if err != nil {
+				return err
 			}
-			outLength++
 		}
 	}
 
-	_ = wr.Flush()
-
-	// Validation time
-	if header["size"] != footer["size"] {
-		err = errors.New(fmt.Sprintf("ybegin size [%s] and yend size [%s] do not match", header["size"], footer["size"]))
-		return
+	if err := inScanner.Err(); err != nil {
+		return err
 	}
-
-	if header["size"] != strconv.FormatUint(uint64(outLength), 10) {
-		err = errors.New(fmt.Sprintf("read size [%s] and stored size [%d] do not match", header["size"], outLength))
-	}
-
-	return
+	return outBuffer.Flush()
 }
 
-// ParseData decodes the main body of the encoded message.
-func ParseData(out *bufio.Writer, in *bufio.Reader) (size uint32, err error) {
-	size = 0
-	err = nil
-	isEscape := false
-
-	for {
-		// If the next line starts with `=y` then it's a marker line and decoding is finished.
-		isMarker, err := IsMarkerLine(in)
-		if err != nil || isMarker {
-			break
-		}
-
-		// Read the next line
-		buf, err := ReadLine(in)
-		if err != nil {
-			break
-		}
-
-		// Decode the line
-		for _, b := range buf {
-			if b == Escape {
-				isEscape = true
-				continue
-			}
-
-			if isEscape {
-				isEscape = false
-				b -= Crit
-			}
-			b -= Answer
-
-			if err = out.WriteByte(b); err != nil {
-				break
-			}
-
-			size++
-		}
-	}
-
-	return
-}
-
-// IsMarkerLine returns `true` if the line starts with the characters `=y`.
-// This simply peeks at the input stream without removing anything so that
-// the line may be parsed normally.
-func IsMarkerLine(in *bufio.Reader) (isMarker bool, err error) {
-	var peek []byte
-	peek, err = in.Peek(2)
-	if err == nil {
-		isMarker = peek[0] == 0x0D && peek[1] == 0x0A
-	}
-	return
-}
-
-// ParseMarkerLine parses a line that uses the format, `prefix key=value key=value...`
+// ParseMarkerLine separates the key/value pairs from a yenc marker line. The
+// key `name` is a special case because it will always appear as the last item
+// on the marker line, and the value may contain spaces.
 func ParseMarkerLine(line string) map[string]string {
-	marker := make(map[string]string)
-	entries := strings.Split(line, " ")
-	for _, e := range entries {
-		if strings.Contains(e, "=") {
-			parts := strings.Split(e, "=")
-			marker[parts[0]] = parts[1]
+	fields := make(map[string]string)
+	line = strings.TrimSpace(line)
+	for len(line) > 0 {
+		key, rest, found := strings.Cut(line, "=")
+		if !found {
+			break
 		}
+		key = strings.TrimSpace(key)
+		if key == "name" {
+			fields[key] = strings.TrimSpace(rest)
+			break
+		}
+		value, remainder, _ := strings.Cut(rest, " ")
+		fields[key] = value
+		line = strings.TrimSpace(remainder)
 	}
-	return marker
+	return fields
 }
 
 // ReadLine reads a line delimited with either "\n" or "\r\n"
