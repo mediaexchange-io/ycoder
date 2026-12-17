@@ -178,7 +178,6 @@ func assertSameBytes(t *testing.T, name string, actual, expected []byte) {
 		name, i, len(actual), len(expected))
 }
 
-// encodeConfig returns the default configuration writing into dir.
 // decodeFile decodes the yEnc file at path with DecodeFile into a fresh
 // directory, so the output never collides with the encoder's source file, and
 // returns the contents of the decoded file called name.
@@ -191,6 +190,7 @@ func decodeFile(t *testing.T, path, name string) []byte {
 	return readFile(t, filepath.Join(conf.OutputDir, name))
 }
 
+// encodeConfig returns the default configuration writing into dir.
 func encodeConfig(dir string) EncodeConfig {
 	conf := DefaultEncodeConfig()
 	conf.OutputDir = dir
@@ -207,7 +207,7 @@ func TestDefaultEncodeConfig(t *testing.T) {
 		Force:         false,
 		LineLength:    128,
 		Multipart:     false,
-		MultipartSize: 620 * 1024,
+		MultipartSize: 620000,
 		OutputDir:     ".",
 	}
 
