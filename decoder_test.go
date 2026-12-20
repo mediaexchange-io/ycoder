@@ -105,42 +105,6 @@ func yencLines(lines ...string) []byte {
 }
 
 // ---------------------------------------------------------------------------
-// ReadLine
-// ---------------------------------------------------------------------------
-
-func TestReadLine_With_CRLF(t *testing.T) {
-	line := "test\r\n"
-	reader := strings.NewReader(line)
-	buffer := bufio.NewReader(reader)
-
-	expected := []byte{'t', 'e', 's', 't'}
-	actual, err := ReadLine(buffer)
-
-	assert.With(t).
-		That(err).
-		IsOk()
-	assert.With(t).
-		That(actual).
-		IsEqualTo(expected)
-}
-
-func TestReadLine_With_LF(t *testing.T) {
-	line := "test\n"
-	reader := strings.NewReader(line)
-	buffer := bufio.NewReader(reader)
-
-	expected := []byte{'t', 'e', 's', 't'}
-	actual, err := ReadLine(buffer)
-
-	assert.With(t).
-		That(err).
-		IsOk()
-	assert.With(t).
-		That(actual).
-		IsEqualTo(expected)
-}
-
-// ---------------------------------------------------------------------------
 // DefaultDecodeConfig
 // ---------------------------------------------------------------------------
 
@@ -158,7 +122,7 @@ func TestDefaultDecodeConfig(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// ParseMarkerLine
+// parseMarkerLine
 // ---------------------------------------------------------------------------
 
 func TestParseMarkerLine(t *testing.T) {
@@ -243,7 +207,7 @@ func TestParseMarkerLine(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			assert.With(t).
-				That(ParseMarkerLine(c.line)).
+				That(parseMarkerLine(c.line)).
 				IsEqualTo(c.expected)
 		})
 	}
@@ -256,7 +220,7 @@ func TestParseMarkerLine_FixtureHeaders(t *testing.T) {
 		after, found := strings.CutPrefix(string(firstLine), Ybegin)
 		assert.With(t).That(found).IsTrue()
 
-		fields := ParseMarkerLine(after)
+		fields := parseMarkerLine(after)
 		assert.With(t).That(fields["name"]).IsEqualTo(f.BinName)
 		assert.With(t).That(fields["size"]).IsEqualTo(fmt.Sprint(len(f.Original)))
 		assert.With(t).That(fields["line"]).IsEqualTo("128")
@@ -314,7 +278,7 @@ func TestDecodeFile_SinglePartOfMultipartFillsOnlyItsRange(t *testing.T) {
 		part := f.Parts[1]
 		lines := bytes.SplitN(readFile(t, part), []byte("\r\n"), 3)
 		after, _ := strings.CutPrefix(string(lines[1]), Ypart)
-		fields := ParseMarkerLine(after)
+		fields := parseMarkerLine(after)
 		var begin, end int
 		if _, err := fmt.Sscan(fields["begin"], &begin); err != nil {
 			t.Fatalf("parsing begin: %v", err)

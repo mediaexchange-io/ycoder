@@ -146,7 +146,7 @@ func parseEncoded(t *testing.T, encoded []byte) encodedFile {
 // marker itself (e.g. "=ybegin") so only the line's parameters remain.
 func parseMarker(line string) map[string]string {
 	_, params, _ := strings.Cut(line, " ")
-	return ParseMarkerLine(params)
+	return parseMarkerLine(params)
 }
 
 // tail returns at most the last 32 bytes of b, for error messages.

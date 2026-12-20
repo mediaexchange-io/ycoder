@@ -24,7 +24,7 @@ type DecodeConfig struct {
 	OutputDir string
 }
 
-// DefaultDecodeConfig returns a sane, default configuration for encoding files.
+// DefaultDecodeConfig returns a sane, default configuration for decoding files.
 func DefaultDecodeConfig() DecodeConfig {
 	return DecodeConfig{
 		Delete:    false,
@@ -36,19 +36,11 @@ func DefaultDecodeConfig() DecodeConfig {
 
 func DecodeFiles(conf DecodeConfig, files []string) error {
 	var errs []error
-	// Iterate over the files.
 	for _, file := range files {
-		err := DecodeFile(conf, file)
-		if err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, DecodeFile(conf, file))
 	}
-
-	if len(errs) > 0 {
-		return errors.Join(errs...)
-	} else {
-		return nil
-	}
+	// Join discards nil errors, and returns nil if there are no others.
+	return errors.Join(errs...)
 }
 
 func DecodeFile(conf DecodeConfig, file string) error {
@@ -64,14 +56,10 @@ func DecodeFile(conf DecodeConfig, file string) error {
 
 	// Skip any headers until the "=ybegin" line is found.
 	for inScanner.Scan() {
-		bLine := inScanner.Bytes()
-		sLine := string(bLine)
-		after, found := strings.CutPrefix(sLine, Ybegin)
-		if !found {
-			continue
+		if after, found := strings.CutPrefix(inScanner.Text(), Ybegin); found {
+			fields = parseMarkerLine(after)
+			break
 		}
-		fields = ParseMarkerLine(after)
-		break
 	}
 
 	// If the begin marker contained `part` and `total` keys, then the next
@@ -80,43 +68,30 @@ func DecodeFile(conf DecodeConfig, file string) error {
 	partNum, hasPart := fields["part"]
 	_, hasTotal := fields["total"]
 	if hasPart && hasTotal {
-		if !inScanner.Scan() {
-			return errors.New(fmt.Sprintf("Part not found in file: %s", file))
+		if !inScanner.Scan() || !strings.HasPrefix(inScanner.Text(), Ypart) {
+			return fmt.Errorf("Part not found in file: %s", file)
 		}
-		bLine := inScanner.Bytes()
-		sLine := string(bLine)
-		after, found := strings.CutPrefix(sLine, Ypart)
-		if !found {
-			return errors.New(fmt.Sprintf("Part not found in file: %s", file))
-		}
-		partFields := ParseMarkerLine(after)
-		maps.Copy(fields, partFields)
+		maps.Copy(fields, parseMarkerLine(strings.TrimPrefix(inScanner.Text(), Ypart)))
 	}
 
-	// Create the output file
+	// Create the output file. Only the first part of a multipart file may
+	// create it exclusively; later parts are written into the same file.
 	flags := os.O_WRONLY | os.O_CREATE
-	if (!conf.Force && !hasPart) || (!conf.Force && hasPart && partNum == "1") {
+	if !conf.Force && (!hasPart || partNum == "1") {
 		flags |= os.O_EXCL
 	}
 	outName, hasName := fields["name"]
 	if !hasName {
-		return errors.New(fmt.Sprintf("Name not found in file: %s", file))
+		return fmt.Errorf("Name not found in file: %s", file)
 	}
-	outPath := filepath.Join(conf.OutputDir, outName)
-	var outFile *os.File
-	outFile, err = os.OpenFile(outPath, flags, 06666)
+	outFile, err := os.OpenFile(filepath.Join(conf.OutputDir, outName), flags, 0o666)
 	if err != nil {
 		return err
 	}
 	defer outFile.Close()
 
 	// Set the final size of the output file
-	sizeNum, hasSize := fields["size"]
-	if !hasSize {
-		return errors.New(fmt.Sprintf("Size not found in file: %s", file))
-	}
-	var size int64
-	size, err = strconv.ParseInt(sizeNum, 10, 64)
+	size, err := intField(fields, "size", "Size", file)
 	if err != nil {
 		return err
 	}
@@ -124,62 +99,72 @@ func DecodeFile(conf DecodeConfig, file string) error {
 
 	// If this is a multipart file, seek to the correct starting position
 	if hasPart {
-		beginNum, hasBegin := fields["begin"]
-		if !hasBegin {
-			return errors.New(fmt.Sprintf("Begin not found in file: %s", file))
-		}
-		var begin int64
-		begin, err = strconv.ParseInt(beginNum, 10, 64)
+		begin, err := intField(fields, "begin", "Begin", file)
 		if err != nil {
 			return err
 		}
 		// `begin` is 1-based, per the spec.
-		_, err = outFile.Seek(begin-1, io.SeekStart)
-		if err != nil {
+		if _, err = outFile.Seek(begin-1, io.SeekStart); err != nil {
 			return err
 		}
 	}
 
-	outBuffer := bufio.NewWriter(outFile)
+	return decodeBody(outFile, inScanner)
+}
 
-	// Read each line. Stop when a line starting with `=yend` is found.
-	// Decode the line into `outFile`
-	for inScanner.Scan() {
-		bLine := inScanner.Bytes()
-		sLine := string(bLine)
-		if strings.HasPrefix(sLine, Yend) {
+// intField parses the integer value of a marker field. The label and file are
+// used to describe a missing field in the returned error.
+func intField(fields map[string]string, key, label, file string) (int64, error) {
+	value, found := fields[key]
+	if !found {
+		return 0, fmt.Errorf("%s not found in file: %s", label, file)
+	}
+	return strconv.ParseInt(value, 10, 64)
+}
+
+// decodeBody decodes lines from `in` to `out`, stopping at the line that starts
+// with `=yend`.
+func decodeBody(out io.Writer, in *bufio.Scanner) error {
+	outBuffer := bufio.NewWriter(out)
+	yend := []byte(Yend)
+
+	for in.Scan() {
+		line := in.Bytes()
+		if bytes.HasPrefix(line, yend) {
 			break
 		}
 
-		var escape bool
-		for _, b := range bLine {
+		// Decode in place. The output is never longer than the input, and the
+		// scanner doesn't need the line again.
+		n := 0
+		escape := false
+		for _, b := range line {
 			if b == Escape {
 				escape = true
 				continue
 			}
 			if escape {
-				b -= 106 // 64 + 42
+				b -= Crit
 				escape = false
-			} else {
-				b -= 42
 			}
-			err = outBuffer.WriteByte(b)
-			if err != nil {
-				return err
-			}
+			line[n] = b - Answer
+			n++
+		}
+		if _, err := outBuffer.Write(line[:n]); err != nil {
+			return err
 		}
 	}
 
-	if err := inScanner.Err(); err != nil {
+	if err := in.Err(); err != nil {
 		return err
 	}
 	return outBuffer.Flush()
 }
 
-// ParseMarkerLine separates the key/value pairs from a yenc marker line. The
+// parseMarkerLine separates the key/value pairs from a yenc marker line. The
 // key `name` is a special case because it will always appear as the last item
 // on the marker line, and the value may contain spaces.
-func ParseMarkerLine(line string) map[string]string {
+func parseMarkerLine(line string) map[string]string {
 	fields := make(map[string]string)
 	line = strings.TrimSpace(line)
 	for len(line) > 0 {
@@ -197,19 +182,4 @@ func ParseMarkerLine(line string) map[string]string {
 		line = strings.TrimSpace(remainder)
 	}
 	return fields
-}
-
-// ReadLine reads a line delimited with either "\n" or "\r\n"
-func ReadLine(in *bufio.Reader) (b []byte, err error) {
-	var buf bytes.Buffer
-	var isPrefix = true
-
-	for isPrefix && err == nil {
-		var line []byte
-		line, isPrefix, err = in.ReadLine()
-		buf.Write(line)
-	}
-
-	b = buf.Bytes()
-	return
 }
