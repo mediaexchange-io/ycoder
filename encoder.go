@@ -2,7 +2,6 @@ package ycoder
 
 import (
 	"bufio"
-	"bytes"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -51,25 +50,15 @@ func DefaultEncodeConfig() EncodeConfig {
 // EncodeFiles encodes multiple files and aggregates any errors that occur.
 func EncodeFiles(conf EncodeConfig, files []string) error {
 	var errs []error
-	// Iterate over the files.
 	for _, file := range files {
-		err := EncodeFile(conf, file)
-		if err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, EncodeFile(conf, file))
 	}
-
-	if len(errs) > 0 {
-		return errors.Join(errs...)
-	} else {
-		return nil
-	}
+	// Join discards nil errors, and returns nil if there are no others.
+	return errors.Join(errs...)
 }
 
 // EncodeFile encodes a single file.
 func EncodeFile(conf EncodeConfig, file string) error {
-	var err error
-
 	if conf.LineLength == 0 {
 		return ErrInvalidLineLength
 	}
@@ -78,8 +67,7 @@ func EncodeFile(conf EncodeConfig, file string) error {
 	}
 
 	// Total size of the file.
-	var info os.FileInfo
-	info, err = os.Stat(file)
+	info, err := os.Stat(file)
 	if err != nil {
 		return err
 	}
@@ -89,111 +77,50 @@ func EncodeFile(conf EncodeConfig, file string) error {
 	filename := filepath.Base(file)
 
 	// Open the file for reading.
-	var inFile *os.File
-	inFile, err = os.Open(file)
+	inFile, err := os.Open(file)
 	if err != nil {
 		return err
 	}
-
 	defer inFile.Close()
 
-	if conf.Multipart {
-		var errs []error
-		wholeCrc := crc32.NewIEEE()
-		// Round up so a final, partially filled part is counted, but a file
-		// that is an exact multiple of the part size gets no empty extra part.
-		// An empty file is still emitted as a single (empty) part.
-		numParts := max(1, (length+conf.MultipartSize-1)/conf.MultipartSize)
-		numPartFormatter := "%0" + strconv.Itoa(int(countDigits(numParts))) + "d"
+	if !conf.Multipart {
+		outName := fmt.Sprintf("%s.%s", filename, conf.Extension)
+		header := fmt.Sprintf("%s line=%d size=%d name=%s\r\n", Ybegin, conf.LineLength, length, filename)
+		return writeEncoded(conf, outName, header, inFile, math.MaxUint, func(checksum uint32) string {
+			return fmt.Sprintf("%s size=%d crc32=%08X\r\n", Yend, length, checksum)
+		})
+	}
 
-		for part := range numParts {
-			// Open the output file
-			partNum := fmt.Sprintf(numPartFormatter, part+1)
-			outName := fmt.Sprintf("%s-%s.%s", filename, partNum, conf.Extension)
-			outPath := filepath.Join(conf.OutputDir, outName)
-			var outFile *os.File
-			outFile, err = createOutput(outPath, conf.Force)
-			if err != nil {
-				return err
-			}
-			defer outFile.Close()
+	// The whole-file checksum accumulates as each part is read.
+	wholeCrc := crc32.NewIEEE()
+	in := io.TeeReader(inFile, wholeCrc)
 
-			// Write the file header
-			_, err = fmt.Fprintf(outFile, "%s part=%d total=%d line=%d size=%d name=%s\r\n", Ybegin, part+1, numParts, conf.LineLength, length, filename)
-			if err != nil {
-				return err
-			}
+	// Round up so a final, partially filled part is counted, but a file
+	// that is an exact multiple of the part size gets no empty extra part.
+	// An empty file is still emitted as a single (empty) part.
+	numParts := max(1, (length+conf.MultipartSize-1)/conf.MultipartSize)
+	partDigits := int(countDigits(numParts))
 
-			// Write the part header
-			// `begin` and `end` are 1-based and inclusive, per the spec.
-			start := part * conf.MultipartSize
-			end := min(start+conf.MultipartSize, length)
-			begin := start + 1
-			partLen := end - start
+	for part := range numParts {
+		start := part * conf.MultipartSize
+		end := min(start+conf.MultipartSize, length)
+		partLen := end - start
 
-			_, err = fmt.Fprintf(outFile, "%s begin=%d end=%d\r\n", Ypart, begin, end)
-			if err != nil {
-				return err
-			}
+		outName := fmt.Sprintf("%s-%0*d.%s", filename, partDigits, part+1, conf.Extension)
 
-			// Encode the file contents
-			srcFile := io.TeeReader(io.LimitReader(inFile, int64(partLen)), wholeCrc)
-			var checksum uint32
-			checksum, err = EncodePart(outFile, srcFile, conf.LineLength, partLen)
-			if err != nil {
-				return err
-			}
+		// `begin` and `end` are 1-based and inclusive, per the spec.
+		header := fmt.Sprintf("%s part=%d total=%d line=%d size=%d name=%s\r\n%s begin=%d end=%d\r\n",
+			Ybegin, part+1, numParts, conf.LineLength, length, filename,
+			Ypart, start+1, end)
 
-			// Write the footer
-			_, err = fmt.Fprintf(outFile, "%s part=%d total=%d size=%d pcrc32=%08X", Yend, part+1, numParts, partLen, checksum)
-			if err != nil {
-				return err
-			}
-
+		err = writeEncoded(conf, outName, header, in, partLen, func(checksum uint32) string {
+			footer := fmt.Sprintf("%s part=%d total=%d size=%d pcrc32=%08X", Yend, part+1, numParts, partLen, checksum)
 			// If this is the final part, add the whole-file CRC32 checksum
 			if part+1 == numParts {
-				_, err = fmt.Fprintf(outFile, " crc32=%08X", wholeCrc.Sum32())
-				if err != nil {
-					return err
-				}
+				footer += fmt.Sprintf(" crc32=%08X", wholeCrc.Sum32())
 			}
-
-			// Final CRLF
-			_, err = fmt.Fprintf(outFile, "\r\n")
-			if err != nil {
-				return err
-			}
-		}
-
-		if len(errs) > 0 {
-			return errors.Join(errs...)
-		}
-	} else {
-		// Open the output file
-		outName := fmt.Sprintf("%s.%s", filename, conf.Extension)
-		outPath := filepath.Join(conf.OutputDir, outName)
-		var outFile *os.File
-		outFile, err = createOutput(outPath, conf.Force)
-		if err != nil {
-			return err
-		}
-		defer outFile.Close()
-
-		// Write the header
-		_, err = fmt.Fprintf(outFile, "%s line=%d size=%d name=%s\r\n", Ybegin, conf.LineLength, length, filename)
-		if err != nil {
-			return err
-		}
-
-		// Encode the file contents
-		var checksum uint32
-		checksum, err = EncodePart(outFile, inFile, conf.LineLength, math.MaxUint)
-		if err != nil {
-			return err
-		}
-
-		// Write the footer
-		_, err = fmt.Fprintf(outFile, "%s size=%d crc32=%08X\r\n", Yend, length, checksum)
+			return footer + "\r\n"
+		})
 		if err != nil {
 			return err
 		}
@@ -202,85 +129,101 @@ func EncodeFile(conf EncodeConfig, file string) error {
 	return nil
 }
 
-// EncodePart encodes part of the input file.
+// writeEncoded creates the output file `name` and writes the header, up to
+// `maxSize` encoded bytes of `in`, and the footer to it. The footer is a
+// function because the checksums aren't known until the data has been encoded.
+func writeEncoded(conf EncodeConfig, name, header string, in io.Reader, maxSize uint, footer func(checksum uint32) string) error {
+	outFile, err := createOutput(filepath.Join(conf.OutputDir, name), conf.Force)
+	if err != nil {
+		return err
+	}
+	defer outFile.Close()
+
+	if _, err = io.WriteString(outFile, header); err != nil {
+		return err
+	}
+	checksum, err := EncodePart(outFile, in, conf.LineLength, maxSize)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(outFile, footer(checksum))
+	return err
+}
+
+// EncodePart encodes up to `maxSize` bytes of the input, and returns the CRC32
+// checksum of the bytes that were encoded. It never reads more than `maxSize`
+// bytes, so consecutive parts can be encoded from the same `io.Reader`.
 func EncodePart(out io.Writer, in io.Reader, lineLength uint, maxSize uint) (uint32, error) {
 	if lineLength == 0 {
 		return 0, ErrInvalidLineLength
 	}
 
+	// The limit is applied beneath the checksum and the buffer so that neither
+	// sees bytes beyond this part. It is clamped because `math.MaxUint`, used
+	// to mean "no limit", would be negative as an int64.
+	limit := int64(min(uint64(maxSize), math.MaxInt64))
+	crc := crc32.NewIEEE()
+
 	// Use buffering for efficiency.
-	rd := bufio.NewReader(in)
+	rd := bufio.NewReader(io.TeeReader(io.LimitReader(in, limit), crc))
 	wr := bufio.NewWriter(out)
 
-	// CRC32 checksum computed on the input stream.
-	var checksum uint32 = 0
-	var checksumBuffer bytes.Buffer
+	// bufio.Writer errors are sticky: once a write fails, every later write
+	// returns the same error. Checking the final write of each line therefore
+	// catches a failure anywhere on that line.
+	endLine := func() error {
+		_, err := wr.WriteString("\r\n")
+		return err
+	}
 
-	var b byte = 0
-	var err error = nil
-	var curSize uint = 0
+	// Length of the line emitted so far.
+	var col uint
+	var readErr error
 
-	// Outer loop ends when the Reader has no more bytes (read/EOF error)
-	for err == nil && curSize < maxSize {
-		lineStart := curSize
-
-		// Inner loop uses the length of the emitted line.
-		for l := uint(0); l < lineLength && curSize < maxSize; l++ {
-			// Get a byte
-			b, err = rd.ReadByte()
-			if err != nil {
-				break
-			}
-			curSize++
-
-			// Add the byte to the CRC32 calculation buffer.
-			checksumBuffer.WriteByte(b)
-
-			// Encode the byte for writing.
-			encodedByte := byte((uint(b) + 42) % 256)
-
-			// If the result is a "critical" value, escape it.
-			if isCritical(encodedByte, l, lineLength) {
-				l++
-				wr.WriteByte(Escape)
-				encodedByte = byte((uint(encodedByte) + 64) % 256)
-			}
-
-			// Per the "Encoding Technique" section of the spec, if the escape
-			// byte was written at the `lineLength` position, the line will be
-			// `lineLength + 1` characters long.
-			wr.WriteByte(encodedByte)
-		}
-
-		// If no bytes were read, the input ended on a line boundary: don't
-		// emit an empty line.
-		if curSize == lineStart {
+	for {
+		var b byte
+		b, readErr = rd.ReadByte()
+		if readErr != nil {
 			break
 		}
 
-		// At the end of each line, update the CRC32 checksum calculation and
-		// write the line terminator.
-		checksum = crc32.Update(checksum, crc32.IEEETable, checksumBuffer.Bytes())
-		checksumBuffer.Reset()
+		// Encode the byte and, if the result is a "critical" value, escape it.
+		encoded := encodeByte(b)
+		if isCritical(encoded, col, lineLength) {
+			wr.WriteByte(Escape)
+			encoded += Crit
+			col++
+		}
 
-		// bufio.Writer errors are sticky: once a write fails, every later
-		// write returns the same error. Checking the final write of each
-		// line therefore catches a failure anywhere on that line.
-		wr.WriteByte('\r')
-		if werr := wr.WriteByte('\n'); werr != nil {
-			return 0, werr
+		// Per the "Encoding Technique" section of the spec, if the escape
+		// byte was written at the `lineLength` position, the line will be
+		// `lineLength + 1` characters long.
+		wr.WriteByte(encoded)
+		col++
+
+		if col >= lineLength {
+			if err := endLine(); err != nil {
+				return 0, err
+			}
+			col = 0
+		}
+	}
+
+	// Terminate the final line if it was only partially filled.
+	if col > 0 {
+		if err := endLine(); err != nil {
+			return 0, err
 		}
 	}
 
 	// Only inform the caller of errors other than reaching the end of the `io.Reader`
-	if err != nil && err != io.EOF {
+	if readErr != io.EOF {
+		return 0, readErr
+	}
+	if err := wr.Flush(); err != nil {
 		return 0, err
 	}
-
-	if err = wr.Flush(); err != nil {
-		return 0, err
-	}
-	return checksum, nil
+	return crc.Sum32(), nil
 }
 
 // createOutput creates the output file. Unless force is true, it refuses to
@@ -295,19 +238,12 @@ func createOutput(path string, force bool) (*os.File, error) {
 
 // countDigits returns the number of digits in a number, e.g. 23456 would return 5
 func countDigits(n uint) uint {
-	if n == 0 {
-		return 1
-	}
-	count := uint(0)
-	for n != 0 {
-		n /= 10
-		count++
-	}
-	return count
+	return uint(len(strconv.FormatUint(uint64(n), 10)))
 }
 
+// encodeByte shifts a byte by the yEnc offset, wrapping around at 256.
 func encodeByte(b byte) byte {
-	return byte((int(b) + 42) % 256)
+	return b + Answer
 }
 
 // isCritical returns `true` if the byte is one of the yEnc "critical" values,
